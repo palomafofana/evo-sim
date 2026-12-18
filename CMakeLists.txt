@@ -36,8 +36,9 @@ evosim_warnings(evo_core)
 # ---------------------------------------------------------------------------
 # evolab: headless experiment runner that writes CSV.
 # ---------------------------------------------------------------------------
+find_package(Threads REQUIRED)  # evolab runs seeds in parallel with std::thread
 add_executable(evolab src/lab/main.cpp)
-target_link_libraries(evolab PRIVATE evo_core)
+target_link_libraries(evolab PRIVATE evo_core Threads::Threads)
 evosim_warnings(evolab)
 
 # ---------------------------------------------------------------------------
