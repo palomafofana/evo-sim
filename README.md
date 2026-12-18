@@ -23,8 +23,8 @@ In VS Code, install the **CMake Tools** and **C/C++** extensions (both by Micros
 cd ~/evo-sim
 cmake --preset release            # first time only: downloads and builds raylib (~1 min)
 cmake --build --preset release    # compile (re-run after every code change)
-./build/release/evosim            # the viewer
-./build/release/evosim 7          # the viewer with random seed 7
+./build/release/evosim            # the viewer: four worlds side by side, seeds 1 to 4
+./build/release/evosim 7 7 42     # one world per seed you list (up to 16)
 ```
 
 ### From VS Code
@@ -37,33 +37,60 @@ Open the `evo-sim` folder. CMake Tools will ask for a preset, so pick **Release*
 
 ## Viewer controls
 
-| Key | Action |
+The viewer runs several independent worlds at once, one per seed, all in the same environment. Any differences between them come from chance alone.
+
+**Grid** (every world as a live tile):
+
+| Input | Action |
+|---|---|
+| click a tile | open that world full-size |
+| click its `x` | close that world |
+| `A` or click `+` | add a world: type a seed and press ENTER (empty = random seed) |
+| `R` | restart every world with its own seed |
+
+**Focus** (one world full-size, with plots and the inspector):
+
+| Input | Action |
+|---|---|
+| `ESC` | back to the grid |
+| `TAB` | next world |
+| `X` | close this world |
+| `R` | restart this world with the same seed (same environment = identical replay) |
+| `N` | single step while paused |
+| click | inspect a creature: its genes, energy, generation and costs |
+
+**Everywhere:**
+
+| Input | Action |
 |---|---|
 | `SPACE` | pause / resume |
 | `]` / `[` | double / halve simulation speed (x0.25 to x256) |
-| `N` | single step while paused |
-| `UP` / `DOWN` | raise / lower the food rate (change the environment live) |
-| `P` | toggle predation |
-| `S` | toggle seasons (food rate swings up and down over time) |
+| `UP` / `DOWN` | raise / lower the food rate, in every world |
+| `P` | toggle predation, in every world |
+| `S` | toggle seasons (food rate swings up and down over time), in every world |
 | `V` | show every creature's vision radius |
-| `R` | restart with the next seed |
-| click | inspect a creature: its genes, energy, generation and costs |
 
-A creature's colour shows its speed gene (blue = slow, purple = medium, red = fast). Its radius is its size gene. The four plots along the bottom show population and the mean ± one standard deviation of each gene.
+Quit by closing the window (or Cmd+Q). ESC only takes you back to the grid.
+
+A creature's colour shows its speed gene (blue = slow, purple = medium, red = fast). Its radius is its size gene. In focus mode, the four plots along the bottom show population and the mean ± one standard deviation of each gene.
+
+Try opening the same seed twice (`./build/release/evosim 7 7`): the two worlds stay identical, because the simulation is deterministic.
 
 ## Running experiments (headless)
 
-`evolab` runs the same simulation with no window, roughly 800x faster than real time, and writes a CSV file:
+`evolab` runs the same simulation with no window, hundreds of times faster than real time, and writes CSV files. With `--seeds N` it runs N seeds in parallel, one per CPU core, and prints the average and spread of the final traits across seeds:
 
 ```bash
-./build/release/evolab --seconds 1200 --out predation.csv
-./build/release/evolab --seconds 1200 --no-predation --out no_predation.csv
-python3 scripts/plot_results.py predation.csv no_predation.csv
+./build/release/evolab --seconds 1200 --seeds 10 --out runs/predation.csv
+./build/release/evolab --seconds 1200 --seeds 10 --no-predation --out runs/no_predation.csv
+python3 scripts/plot_results.py runs/*.csv
 ```
 
-Run `./build/release/evolab --help` for all the options (food rate, seasons, world size, seed and more). The plot script needs matplotlib (`python3 -m pip install matplotlib`).
+This writes `runs/predation_seed42.csv`, `runs/predation_seed43.csv`, and so on. The plot script groups the files by name. For each group it draws every seed as a faint line, the average as a bold line, and a band of ± one standard deviation across seeds. If two groups' bands don't overlap, the difference is bigger than chance alone.
 
-Always compare **several seeds** before trusting a result. Seeds 42 and 7 with identical settings end with different population sizes. That spread is the noise you have to see past.
+Run `./build/release/evolab --help` for all the options (food rate, seasons, world size, first seed and more). The plot script needs matplotlib (`python3 -m pip install matplotlib`).
+
+Always compare **several seeds** before trusting a result. With predation on, 8 seeds ended with speeds from 65 to 131. The setting that produced that spread is the same in every run; only chance differs.
 
 ## The model
 
@@ -109,8 +136,11 @@ src/
     SpatialGrid.hpp   uniform grid for near-O(n) neighbour queries
     World.*           the rules: sensing, movement, energy, eating, reproduction
     Stats.*           population statistics and CSV output
-  app/       evosim: the raylib viewer (Renderer only reads the World)
-  lab/       evolab: the headless experiment runner
+  app/       evosim: the raylib viewer
+    Simulation.hpp    one world + its stats history (the viewer holds several)
+    Renderer.*        all drawing: grid, focus view, plots (only reads the worlds)
+    main.cpp          input, views, fixed-timestep loop
+  lab/       evolab: the headless experiment runner (runs seeds in parallel)
 scripts/     plot_results.py
 ```
 
@@ -120,6 +150,7 @@ Design decisions worth knowing:
 - **Fixed timestep with an accumulator.** Results don't depend on frame rate, and fast-forward just means running more steps per frame.
 - **A spatial grid instead of all-pairs checks.** In a quick test on a slow cloud CPU, 7,500 creatures ran at about 22x real time in one thread.
 - **Deterministic.** One seeded RNG means the same seed and config give the same run, so experiments can be repeated exactly.
+- **Parallel seeds without locks.** Each evolab thread takes the next seed from an atomic counter and writes only its own result slot. Worlds share no state, so no mutex is needed, and seed 42 gives exactly the same answer in parallel as on its own.
 - **Deferred removal.** Dead creatures are flagged during a step and removed afterwards, and newborns are added afterwards too. Indices stay valid while the grid is being used.
 
 ## Ideas to extend Stage 2
@@ -128,4 +159,3 @@ Design decisions worth knowing:
 - Regions of the world with different food density, to watch **speciation**.
 - Genes for behaviour: flee distance, or an aggressiveness threshold.
 - Profile with Instruments, then replace the grid's `vector<vector<int>>` with a flat counting-sort layout and compare.
-- Run evolab in parallel across seeds and plot confidence bands.
