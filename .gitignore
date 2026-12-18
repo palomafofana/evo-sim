@@ -1,0 +1,5 @@
+build/
+.cache/
+*.csv
+*.png
+.DS_Store
