@@ -2,40 +2,45 @@
 
 #include <algorithm>
 #include <cmath>
-#include <vector>
 
 namespace {
 
-// Height of the statistics panel along the bottom of the window.
-constexpr int kPlotPanelHeight = 210;
+constexpr float kPlotPanelHeight = 210.0f;  // statistics panel at the bottom (focus mode)
+constexpr float kGridBarHeight = 56.0f;     // info bar at the top (grid mode)
+constexpr float kTileGap = 8.0f;
+constexpr float kTileHeaderHeight = 40.0f;  // two lines of text above each tile's world
 
 const Color kBackground = {18, 20, 26, 255};
 const Color kWorldBackground = {30, 34, 44, 255};
 const Color kFoodColor = {110, 200, 110, 255};
 const Color kPanelColor = {12, 14, 18, 220};
+const Color kTileColor = {24, 27, 34, 255};
+const Color kBorderColor = {60, 65, 78, 255};
+const Color kHoverColor = {240, 200, 80, 255};
 const Color kTextColor = {225, 228, 235, 255};
 const Color kDimTextColor = {150, 155, 170, 255};
 
 Vector2 toRaylib(Vec2 v) { return {v.x, v.y}; }
 
+bool isHovered(Rectangle area) { return CheckCollisionPointRec(GetMousePosition(), area); }
+
 // Creature colour encodes its speed gene: slow = blue, through purple, fast = red.
-// You can then see selection happening by watching the colours shift.
-// The hue goes the "long way" from blue to red via purple, so creatures are
-// never green and can't be confused with food.
+// The hue goes the "long way" round via purple so creatures are never green
+// and can't be confused with food.
 Color colorForCreature(const Creature& creature, const Config& config) {
     float t = std::clamp((creature.genome.speed - config.speedGene.min) / config.speedGene.width(), 0.0f, 1.0f);
     float hue = std::fmod(210.0f + 150.0f * t, 360.0f);  // 210 = blue, 285 = purple, 360 = red
     return ColorFromHSV(hue, 0.7f, 0.95f);
 }
 
-// One line chart of a value over time. `getValue` picks the value out of a sample.
-// If `getSpread` is given, faint lines are drawn at mean +/- one standard deviation.
+// One line chart of a value over time. If `hasSpread`, faint lines are drawn
+// at mean +/- one standard deviation as well.
 template <typename GetValue, typename GetSpread>
 void drawLinePlot(Rectangle area, const char* title, const std::vector<StatsSample>& samples,
                   GetValue getValue, GetSpread getSpread, bool hasSpread,
                   float minY, float maxY, Color color) {
-    DrawRectangleRec(area, {24, 27, 34, 255});
-    DrawRectangleLinesEx(area, 1.0f, {60, 65, 78, 255});
+    DrawRectangleRec(area, kTileColor);
+    DrawRectangleLinesEx(area, 1.0f, kBorderColor);
 
     const float padding = 8.0f;
     const float titleHeight = 22.0f;
@@ -52,7 +57,6 @@ void drawLinePlot(Rectangle area, const char* title, const std::vector<StatsSamp
         return;
     }
 
-    // Map a (sample index, value) pair to a pixel position inside the plot.
     auto toPixel = [&](size_t index, float value) {
         float x = plot.x + plot.width * static_cast<float>(index) / static_cast<float>(samples.size() - 1);
         float t = std::clamp((value - minY) / (maxY - minY), 0.0f, 1.0f);
@@ -77,85 +81,243 @@ void drawLinePlot(Rectangle area, const char* title, const std::vector<StatsSamp
     }
 }
 
+// Average genes of a population, for the compact tile header.
+struct GeneMeans {
+    float speed = 0.0f;
+    float size = 0.0f;
+    float sense = 0.0f;
+};
+
+GeneMeans meanGenes(const World& world) {
+    GeneMeans means;
+    const auto& creatures = world.creatures();
+    if (creatures.empty()) return means;
+    for (const Creature& c : creatures) {
+        means.speed += c.genome.speed;
+        means.size += c.genome.size;
+        means.sense += c.genome.sense;
+    }
+    float n = static_cast<float>(creatures.size());
+    means.speed /= n;
+    means.size /= n;
+    means.sense /= n;
+    return means;
+}
+
 }  // namespace
 
-// ---------------------------------------------------------------------------
-// Camera: fit the whole world into the area above the plot panel, centred.
-// ---------------------------------------------------------------------------
-Camera2D Renderer::makeCamera(const World& world) const {
-    const Config& config = world.config();
-    float areaWidth = static_cast<float>(GetScreenWidth());
-    float areaHeight = static_cast<float>(GetScreenHeight() - kPlotPanelHeight);
+// ===========================================================================
+// Layout
+// ===========================================================================
 
-    float zoom = std::min(areaWidth / config.worldWidth, areaHeight / config.worldHeight);
+std::vector<Rectangle> Renderer::gridTiles(int tileCount) {
+    std::vector<Rectangle> tiles;
+    if (tileCount <= 0) return tiles;
+
+    // A near-square grid: 1 -> 1x1, 2 -> 2x1, 3-4 -> 2x2, 5-6 -> 3x2, 7-9 -> 3x3, ...
+    int columns = static_cast<int>(std::ceil(std::sqrt(static_cast<float>(tileCount))));
+    int rows = (tileCount + columns - 1) / columns;
+
+    float areaX = kTileGap;
+    float areaY = kGridBarHeight + kTileGap;
+    float areaWidth = static_cast<float>(GetScreenWidth()) - 2 * kTileGap;
+    float areaHeight = static_cast<float>(GetScreenHeight()) - kGridBarHeight - 2 * kTileGap;
+
+    float tileWidth = (areaWidth - static_cast<float>(columns - 1) * kTileGap) / static_cast<float>(columns);
+    float tileHeight = (areaHeight - static_cast<float>(rows - 1) * kTileGap) / static_cast<float>(rows);
+
+    for (int i = 0; i < tileCount; ++i) {
+        int column = i % columns;
+        int row = i / columns;
+        tiles.push_back({areaX + static_cast<float>(column) * (tileWidth + kTileGap),
+                         areaY + static_cast<float>(row) * (tileHeight + kTileGap), tileWidth, tileHeight});
+    }
+    return tiles;
+}
+
+Rectangle Renderer::tileWorldArea(Rectangle tile) {
+    const float inset = 4.0f;
+    return {tile.x + inset, tile.y + kTileHeaderHeight, tile.width - 2 * inset,
+            tile.height - kTileHeaderHeight - inset};
+}
+
+Rectangle Renderer::tileCloseButton(Rectangle tile) {
+    const float size = 22.0f;
+    return {tile.x + tile.width - size - 6.0f, tile.y + 6.0f, size, size};
+}
+
+Rectangle Renderer::focusWorldArea() {
+    return {0.0f, 0.0f, static_cast<float>(GetScreenWidth()),
+            static_cast<float>(GetScreenHeight()) - kPlotPanelHeight};
+}
+
+Camera2D Renderer::cameraFor(const World& world, Rectangle area) {
+    const Config& config = world.config();
+    float zoom = std::min(area.width / config.worldWidth, area.height / config.worldHeight);
 
     Camera2D camera{};
     camera.zoom = zoom;
-    camera.offset = {(areaWidth - config.worldWidth * zoom) * 0.5f,
-                     (areaHeight - config.worldHeight * zoom) * 0.5f};
+    camera.offset = {area.x + (area.width - config.worldWidth * zoom) * 0.5f,
+                     area.y + (area.height - config.worldHeight * zoom) * 0.5f};
     camera.target = {0.0f, 0.0f};
     return camera;
 }
 
-Vector2 Renderer::screenToWorld(Vector2 screenPosition, const World& world) const {
-    return GetScreenToWorld2D(screenPosition, makeCamera(world));
-}
+// ===========================================================================
+// World (shared by tiles and focus mode)
+// ===========================================================================
 
-float Renderer::worldUnitsPerPixel(const World& world) const {
-    return 1.0f / makeCamera(world).zoom;
-}
-
-void Renderer::draw(const World& world, const StatsHistory& history, const ViewState& view) const {
-    ClearBackground(kBackground);
-
-    BeginMode2D(makeCamera(world));
-    drawWorld(world, view);
-    EndMode2D();
-
-    drawHud(world, view);
-    drawSelectedCreature(world, view);
-    drawPlots(world, history);
-}
-
-void Renderer::drawWorld(const World& world, const ViewState& view) const {
+void Renderer::drawWorld(const World& world, Rectangle area, bool showVision, int selectedId) const {
     const Config& config = world.config();
+    Camera2D camera = cameraFor(world, area);
+
+    // In a small tile the world is scaled way down. Keep things at least a
+    // pixel or so wide on screen, or food would vanish entirely.
+    const float onePixel = 1.0f / camera.zoom;
+    const float foodRadius = std::max(config.foodRadius, 1.2f * onePixel);
+
+    BeginScissorMode(static_cast<int>(area.x), static_cast<int>(area.y),
+                     static_cast<int>(area.width), static_cast<int>(area.height));
+    BeginMode2D(camera);
+
     DrawRectangle(0, 0, static_cast<int>(config.worldWidth), static_cast<int>(config.worldHeight), kWorldBackground);
 
     for (const Food& food : world.food()) {
-        DrawCircleV(toRaylib(food.position), config.foodRadius, kFoodColor);
+        DrawCircleV(toRaylib(food.position), foodRadius, kFoodColor);
     }
 
+    const Creature* selected = nullptr;
     for (const Creature& creature : world.creatures()) {
         Vector2 center = toRaylib(creature.position);
-        float radius = creature.genome.size;
+        float radius = std::max(creature.genome.size, 1.5f * onePixel);
 
-        if (view.showVision) {
+        if (showVision) {
             DrawCircleLinesV(center, creature.genome.sense, Fade(WHITE, 0.08f));
         }
-
         DrawCircleV(center, radius, colorForCreature(creature, config));
 
         // A short line shows which way the creature is heading.
         Vec2 nose = creature.position + Vec2::fromAngle(creature.heading) * radius;
         DrawLineV(center, toRaylib(nose), {20, 20, 20, 255});
+
+        if (creature.id == selectedId) selected = &creature;
     }
 
-    // Highlight the selected creature on top of everything else.
-    for (const Creature& creature : world.creatures()) {
-        if (creature.id == view.selectedId) {
-            Vector2 center = toRaylib(creature.position);
-            DrawCircleLinesV(center, creature.genome.sense, Fade(YELLOW, 0.6f));
-            DrawCircleLinesV(center, creature.genome.size + 3.0f, YELLOW);
-            break;
-        }
+    if (selected != nullptr) {
+        Vector2 center = toRaylib(selected->position);
+        DrawCircleLinesV(center, selected->genome.sense, Fade(YELLOW, 0.6f));
+        DrawCircleLinesV(center, selected->genome.size + 3.0f * onePixel, YELLOW);
+    }
+
+    EndMode2D();
+    EndScissorMode();
+}
+
+// ===========================================================================
+// Grid mode
+// ===========================================================================
+
+void Renderer::drawGrid(const SimulationList& simulations, bool showAddTile, const ViewState& view) const {
+    ClearBackground(kBackground);
+    drawGridBar(simulations, view);
+
+    int tileCount = static_cast<int>(simulations.size()) + (showAddTile ? 1 : 0);
+    std::vector<Rectangle> tiles = gridTiles(tileCount);
+
+    for (size_t i = 0; i < simulations.size(); ++i) {
+        drawTile(*simulations[i], tiles[i]);
+    }
+    if (showAddTile) {
+        drawAddTile(tiles.back());
     }
 }
 
-void Renderer::drawHud(const World& world, const ViewState& view) const {
+void Renderer::drawGridBar(const SimulationList& simulations, const ViewState& view) const {
+    DrawRectangle(0, 0, GetScreenWidth(), static_cast<int>(kGridBarHeight), kPanelColor);
+
+    // All views share one environment, so read it from any of them.
+    if (!simulations.empty()) {
+        const World& world = simulations.front()->world;
+        const Config& config = world.config();
+        DrawText(TextFormat("%d views   speed x%g %s   food %.0f/s [UP/DOWN]   predation %s [P]   seasons %s [S]",
+                            static_cast<int>(simulations.size()), view.speedMultiplier,
+                            view.paused ? "(PAUSED)" : "", config.foodSpawnPerSecond,
+                            config.predationEnabled ? "ON" : "off", config.seasonsEnabled ? "ON" : "off"),
+                 12, 8, 18, kTextColor);
+    } else {
+        DrawText("No views. Press A or click + to add one.", 12, 8, 18, kTextColor);
+    }
+
+    DrawText(TextFormat("click a view: open   x: close   A: add by seed   R: restart all   "
+                        "SPACE pause   [ ] speed   %d FPS",
+                        GetFPS()),
+             12, 32, 16, kDimTextColor);
+}
+
+void Renderer::drawTile(const Simulation& simulation, Rectangle tile) const {
+    const World& world = simulation.world;
+
+    DrawRectangleRec(tile, kTileColor);
+
+    // Header: seed, time and population; then the mean genes.
+    GeneMeans means = meanGenes(world);
+    int textX = static_cast<int>(tile.x + 8);
+    DrawText(TextFormat("seed %u   t %.0fs   pop %d", world.config().seed, world.time(),
+                        static_cast<int>(world.creatures().size())),
+             textX, static_cast<int>(tile.y + 5), 16, kTextColor);
+    DrawText(TextFormat("speed %.0f   size %.1f   sense %.0f", means.speed, means.size, means.sense),
+             textX, static_cast<int>(tile.y + 23), 14, kDimTextColor);
+
+    Rectangle worldArea = tileWorldArea(tile);
+    drawWorld(world, worldArea, false, -1);
+
+    if (world.creatures().empty()) {
+        const char* message = "EXTINCT";
+        int width = MeasureText(message, 28);
+        DrawText(message, static_cast<int>(worldArea.x + (worldArea.width - static_cast<float>(width)) / 2),
+                 static_cast<int>(worldArea.y + worldArea.height / 2 - 14), 28, RED);
+    }
+
+    // Close button: an "x" that turns red on hover.
+    Rectangle close = tileCloseButton(tile);
+    bool closeHovered = isHovered(close);
+    DrawRectangleRec(close, closeHovered ? Color{200, 60, 60, 255} : Color{45, 50, 62, 255});
+    DrawText("x", static_cast<int>(close.x + 7), static_cast<int>(close.y + 2), 18, kTextColor);
+
+    // Hovering anywhere else in the tile highlights it: a click opens it.
+    bool tileHovered = isHovered(tile) && !closeHovered;
+    DrawRectangleLinesEx(tile, tileHovered ? 2.0f : 1.0f, tileHovered ? kHoverColor : kBorderColor);
+}
+
+void Renderer::drawAddTile(Rectangle tile) const {
+    bool hovered = isHovered(tile);
+    DrawRectangleRec(tile, hovered ? Color{30, 34, 44, 255} : kBackground);
+    DrawRectangleLinesEx(tile, hovered ? 2.0f : 1.0f, hovered ? kHoverColor : kBorderColor);
+
+    const char* label = "+ add view (A)";
+    int width = MeasureText(label, 24);
+    DrawText(label, static_cast<int>(tile.x + (tile.width - static_cast<float>(width)) / 2),
+             static_cast<int>(tile.y + tile.height / 2 - 12), 24, hovered ? kHoverColor : kDimTextColor);
+}
+
+// ===========================================================================
+// Focus mode
+// ===========================================================================
+
+void Renderer::drawFocused(const Simulation& simulation, int index, int count, const ViewState& view) const {
+    ClearBackground(kBackground);
+    drawWorld(simulation.world, focusWorldArea(), view.showVision, simulation.selectedId);
+    drawFocusHud(simulation, index, count, view);
+    drawInspector(simulation);
+    drawPlots(simulation);
+}
+
+void Renderer::drawFocusHud(const Simulation& simulation, int index, int count, const ViewState& view) const {
+    const World& world = simulation.world;
     const Config& config = world.config();
     const WorldCounters& counters = world.counters();
 
-    DrawRectangle(10, 10, 470, 200, kPanelColor);
+    DrawRectangle(10, 10, 500, 225, kPanelColor);
 
     int y = 18;
     auto line = [&](const char* text, Color color = kTextColor) {
@@ -163,34 +325,37 @@ void Renderer::drawHud(const World& world, const ViewState& view) const {
         y += 23;
     };
 
-    line(TextFormat("time %.0f s   speed x%g %s   seed %u", world.time(), view.speedMultiplier,
-                    view.paused ? "(PAUSED)" : "", config.seed));
-    line(TextFormat("creatures %d   food %d", static_cast<int>(world.creatures().size()),
-                    static_cast<int>(world.food().size())));
+    line(TextFormat("view %d/%d   seed %u   time %.0f s", index + 1, count, config.seed, world.time()));
+    line(TextFormat("speed x%g %s   creatures %d   food %d", view.speedMultiplier, view.paused ? "(PAUSED)" : "",
+                    static_cast<int>(world.creatures().size()), static_cast<int>(world.food().size())));
     line(TextFormat("food rate %.0f/s [UP/DOWN]   seasons %s [S]", world.currentFoodSpawnRate(),
                     config.seasonsEnabled ? "ON" : "off"));
-    line(TextFormat("predation %s [P]", config.predationEnabled ? "ON" : "off"));
+    line(TextFormat("predation %s [P]   (applies to all views)", config.predationEnabled ? "ON" : "off"));
     line(TextFormat("births %lld  starved %lld  eaten %lld", counters.births, counters.starvations,
                     counters.predations));
-    line("SPACE pause  [ ] speed  N step  V vision", kDimTextColor);
-    line("R reset  click: inspect a creature", kDimTextColor);
+    line("ESC back to grid   TAB next view   X close view", kDimTextColor);
+    line("SPACE pause  [ ] speed  N step  V vision  R restart", kDimTextColor);
+    line("click: inspect a creature", kDimTextColor);
     line(TextFormat("%d FPS   colour = speed (blue slow, red fast)", GetFPS()), kDimTextColor);
 
     if (world.creatures().empty()) {
-        const char* message = "EXTINCT - press R to restart";
-        int width = MeasureText(message, 40);
-        DrawText(message, (GetScreenWidth() - width) / 2, (GetScreenHeight() - kPlotPanelHeight) / 2, 40, RED);
+        const char* message = "EXTINCT - press R to restart this seed";
+        int width = MeasureText(message, 36);
+        Rectangle area = focusWorldArea();
+        DrawText(message, static_cast<int>((area.width - static_cast<float>(width)) / 2),
+                 static_cast<int>(area.height / 2), 36, RED);
     }
 }
 
-void Renderer::drawSelectedCreature(const World& world, const ViewState& view) const {
-    if (view.selectedId < 0) {
+void Renderer::drawInspector(const Simulation& simulation) const {
+    if (simulation.selectedId < 0) {
         return;
     }
 
+    const World& world = simulation.world;
     const Creature* selected = nullptr;
     for (const Creature& creature : world.creatures()) {
-        if (creature.id == view.selectedId) {
+        if (creature.id == simulation.selectedId) {
             selected = &creature;
             break;
         }
@@ -207,7 +372,7 @@ void Renderer::drawSelectedCreature(const World& world, const ViewState& view) c
     };
 
     if (selected == nullptr) {
-        line(TextFormat("creature #%d", view.selectedId));
+        line(TextFormat("creature #%d", simulation.selectedId));
         line("has died", RED);
         return;
     }
@@ -225,11 +390,11 @@ void Renderer::drawSelectedCreature(const World& world, const ViewState& view) c
     line(TextFormat("  sense %.1f px", c.genome.sense));
 }
 
-void Renderer::drawPlots(const World& world, const StatsHistory& history) const {
-    const Config& config = world.config();
-    const auto& samples = history.samples();
+void Renderer::drawPlots(const Simulation& simulation) const {
+    const Config& config = simulation.world.config();
+    const auto& samples = simulation.history.samples();
 
-    const float panelTop = static_cast<float>(GetScreenHeight() - kPlotPanelHeight);
+    const float panelTop = static_cast<float>(GetScreenHeight()) - kPlotPanelHeight;
     const float gap = 10.0f;
     const float plotWidth = (static_cast<float>(GetScreenWidth()) - 5 * gap) / 4.0f;
     const float plotHeight = kPlotPanelHeight - 2 * gap;
@@ -261,4 +426,32 @@ void Renderer::drawPlots(const World& world, const StatsHistory& history) const 
                  [](const StatsSample& s) { return s.sense.mean; },
                  [](const StatsSample& s) { return s.sense.stddev; }, true,
                  config.senseGene.min, config.senseGene.max, {230, 200, 90, 255});
+}
+
+// ===========================================================================
+// "Add a view" prompt
+// ===========================================================================
+
+void Renderer::drawSeedPrompt(const std::string& typedSeed) const {
+    DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Fade(BLACK, 0.6f));
+
+    const int width = 660;
+    const int height = 170;
+    const int x = (GetScreenWidth() - width) / 2;
+    const int y = (GetScreenHeight() - height) / 2;
+    DrawRectangle(x, y, width, height, {28, 31, 40, 255});
+    DrawRectangleLines(x, y, width, height, kHoverColor);
+
+    DrawText("Add a view", x + 20, y + 18, 24, kTextColor);
+
+    // Text box with a blinking cursor.
+    Rectangle box = {static_cast<float>(x + 20), static_cast<float>(y + 60), static_cast<float>(width - 40), 40.0f};
+    DrawRectangleRec(box, kBackground);
+    DrawRectangleLinesEx(box, 1.0f, kBorderColor);
+    bool cursorOn = static_cast<int>(GetTime() * 2.0) % 2 == 0;
+    std::string shown = "seed: " + typedSeed + (cursorOn ? "_" : "");
+    DrawText(shown.c_str(), static_cast<int>(box.x + 10), static_cast<int>(box.y + 10), 22, kTextColor);
+
+    DrawText("Type digits.  ENTER adds the view (empty = random seed).  ESC cancels.", x + 20, y + 118, 16,
+             kDimTextColor);
 }
