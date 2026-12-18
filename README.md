@@ -1,0 +1,131 @@
+# evo-sim
+
+An evolution simulator in C++20, written from scratch. Physics, evolution and statistics are all hand-written; only the window and drawing use [raylib](https://www.raylib.com/).
+
+**Stage 2 (this stage): a 2D ecosystem.** Creatures wander, eat food, eat each other and reproduce. Each one carries three genes, `speed`, `size` and `sense` (vision radius). Every gene has an energy cost, so each is a trade-off. Nobody writes a fitness function. Creatures that gain energy faster than they spend it have more children, and their genes spread.
+
+## Setup (macOS)
+
+You need three things, installed once:
+
+```bash
+xcode-select --install        # Apple's C++ compiler (clang) and git
+brew install cmake            # build system (get Homebrew from https://brew.sh if needed)
+```
+
+In VS Code, install the **CMake Tools** and **C/C++** extensions (both by Microsoft).
+
+## Build and run
+
+### From the terminal
+
+```bash
+cd ~/evo-sim
+cmake --preset release            # first time only: downloads and builds raylib (~1 min)
+cmake --build --preset release    # compile (re-run after every code change)
+./build/release/evosim            # the viewer
+./build/release/evosim 7          # the viewer with random seed 7
+```
+
+### From VS Code
+
+Open the `evo-sim` folder. CMake Tools will ask for a preset, so pick **Release**. Then:
+
+- To build, press **F7** (or click *Build* in the status bar).
+- To run, choose `evosim` as the launch target in the status bar and click ▶.
+- To debug, switch to the **Debug** preset and click the bug icon.
+
+## Viewer controls
+
+| Key | Action |
+|---|---|
+| `SPACE` | pause / resume |
+| `]` / `[` | double / halve simulation speed (x0.25 to x256) |
+| `N` | single step while paused |
+| `UP` / `DOWN` | raise / lower the food rate (change the environment live) |
+| `P` | toggle predation |
+| `S` | toggle seasons (food rate swings up and down over time) |
+| `V` | show every creature's vision radius |
+| `R` | restart with the next seed |
+| click | inspect a creature: its genes, energy, generation and costs |
+
+A creature's colour shows its speed gene (blue = slow, purple = medium, red = fast). Its radius is its size gene. The four plots along the bottom show population and the mean ± one standard deviation of each gene.
+
+## Running experiments (headless)
+
+`evolab` runs the same simulation with no window, roughly 800x faster than real time, and writes a CSV file:
+
+```bash
+./build/release/evolab --seconds 1200 --out predation.csv
+./build/release/evolab --seconds 1200 --no-predation --out no_predation.csv
+python3 scripts/plot_results.py predation.csv no_predation.csv
+```
+
+Run `./build/release/evolab --help` for all the options (food rate, seasons, world size, seed and more). The plot script needs matplotlib (`python3 -m pip install matplotlib`).
+
+Always compare **several seeds** before trusting a result. Seeds 42 and 7 with identical settings end with different population sizes. That spread is the noise you have to see past.
+
+## The model
+
+Each step (1/60 simulated second):
+
+1. Food spawns at `foodSpawnPerSecond` (optionally scaled by a sine wave for seasons).
+2. Every creature:
+   - **senses**: it flees the nearest visible predator; if none, it heads for the nearest visible food or prey; if nothing is visible, it wanders.
+   - **moves** at its `speed` and bounces off the walls.
+   - **pays energy** each second:
+     - basal: `basalCost * mass^0.75` (Kleiber's law)
+     - movement: `movementCost * mass * speed^2` (like kinetic energy)
+     - sensing: `senseCost * sense`
+
+     Mass is `size^2`, because bodies are 2D discs.
+   - **eats** food it touches, or prey whose size is at least 1.3x smaller and whose centre is inside its body.
+   - **dies** if its energy runs out.
+   - **reproduces** asexually when its energy reaches 80% of its capacity (`5 * mass`). The energy is split in half, and the child gets a mutated copy of the genome: each gene has a 30% chance of a Gaussian nudge.
+
+All the numbers are in [`src/sim/Config.hpp`](src/sim/Config.hpp).
+
+### What evolves (seed 42, 1200 simulated seconds)
+
+| Environment | speed | size | sense | Why |
+|---|---|---|---|---|
+| Start | 60 | 6.0 | 60 | |
+| Predation on | ~100 | ~9.5 | ~110 | An **arms race**. Being big makes you a predator and safe from others. Wide vision lets you spot threats and prey. |
+| Predation off | ~150 | ~3.2 (the floor) | ~60 | Size is pure cost here. Movement cost is `mass * speed^2`, so tiny bodies make speed cheap, and the population turns into small, fast foragers. |
+| Scarce food (20/s), predation off | ~147 | ~3.2 | ~91 | Same as above, but vision now pays off. With food far apart, seeing farther beats wandering blindly. |
+| Scarce food (20/s), predation on | ~69 | ~8.3 | ~92 | Energy is tight, so the expensive speed gene is held back, and so is size, since mass multiplies every cost. |
+
+The predation-off run also shows a **tragedy of the commons**. As speed evolves upward, the population *falls* (from about 600 to about 300). A faster individual out-competes its neighbours for food, but a population of fast, hungry creatures supports fewer individuals. Selection acts on individuals, not on the group.
+
+## Code layout
+
+```
+src/
+  core/      Vec2, Random (seeded, so every run is reproducible)
+  sim/       the simulation, with no graphics dependency
+    Config.hpp        every tunable number
+    Genome.*          genes, initial values, mutation
+    Entities.hpp      Creature and Food data
+    SpatialGrid.hpp   uniform grid for near-O(n) neighbour queries
+    World.*           the rules: sensing, movement, energy, eating, reproduction
+    Stats.*           population statistics and CSV output
+  app/       evosim: the raylib viewer (Renderer only reads the World)
+  lab/       evolab: the headless experiment runner
+scripts/     plot_results.py
+```
+
+Design decisions worth knowing:
+
+- **The simulation core has no graphics dependency.** It is a library (`evo_core`) used by both the viewer and the headless runner, which is what makes fast experiments possible.
+- **Fixed timestep with an accumulator.** Results don't depend on frame rate, and fast-forward just means running more steps per frame.
+- **A spatial grid instead of all-pairs checks.** In a quick test on a slow cloud CPU, 7,500 creatures ran at about 22x real time in one thread.
+- **Deterministic.** One seeded RNG means the same seed and config give the same run, so experiments can be repeated exactly.
+- **Deferred removal.** Dead creatures are flagged during a step and removed afterwards, and newborns are added afterwards too. Indices stay valid while the grid is being used.
+
+## Ideas to extend Stage 2
+
+- Sexual reproduction with crossover (find a mate in range, mix the genes).
+- Regions of the world with different food density, to watch **speciation**.
+- Genes for behaviour: flee distance, or an aggressiveness threshold.
+- Profile with Instruments, then replace the grid's `vector<vector<int>>` with a flat counting-sort layout and compare.
+- Run evolab in parallel across seeds and plot confidence bands.
