@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <vector>
@@ -160,7 +161,7 @@ std::string pathForSeed(const std::string& basePath, std::uint32_t seed) {
     return path.string() + "_seed" + std::to_string(seed) + extension;
 }
 
-// Mean and standard deviation of one final value across all seeds.
+// Mean and standard deviation of one final value across the given runs.
 template <typename GetValue>
 TraitSummary acrossSeeds(const std::vector<RunResult>& results, GetValue getValue) {
     TraitSummary summary;
@@ -242,17 +243,27 @@ int runMany(const Config& baseConfig, const LabOptions& options) {
         }
     }
 
+    // An extinct population has no traits: its sample holds zeros, which would
+    // drag the trait averages down. So traits are averaged over survivors only.
+    // Population still counts every run, because there 0 is the real answer.
+    std::vector<RunResult> survivors;
+    std::copy_if(results.begin(), results.end(), std::back_inserter(survivors),
+                 [](const RunResult& r) { return !r.extinct; });
+    const int survivorCount = static_cast<int>(survivors.size());
+    const int extinctCount = seedCount - survivorCount;
+
     auto print = [](const char* name, TraitSummary s) {
         std::cout << "  " << name << " " << s.mean << " +/- " << s.stddev << "\n";
     };
     std::cout << "\nAcross " << seedCount << " seeds at the end (mean +/- standard deviation):\n";
     print("population", acrossSeeds(results, [](const StatsSample& s) { return static_cast<double>(s.population); }));
-    print("speed     ", acrossSeeds(results, [](const StatsSample& s) { return static_cast<double>(s.speed.mean); }));
-    print("size      ", acrossSeeds(results, [](const StatsSample& s) { return static_cast<double>(s.size.mean); }));
-    print("sense     ", acrossSeeds(results, [](const StatsSample& s) { return static_cast<double>(s.sense.mean); }));
+    if (survivorCount > 0) {
+        if (extinctCount > 0) std::cout << "  (traits below: surviving seeds only, " << survivorCount << " of " << seedCount << ")\n";
+        print("speed     ", acrossSeeds(survivors, [](const StatsSample& s) { return static_cast<double>(s.speed.mean); }));
+        print("size      ", acrossSeeds(survivors, [](const StatsSample& s) { return static_cast<double>(s.size.mean); }));
+        print("sense     ", acrossSeeds(survivors, [](const StatsSample& s) { return static_cast<double>(s.sense.mean); }));
+    }
 
-    int extinctCount = static_cast<int>(std::count_if(results.begin(), results.end(),
-                                                      [](const RunResult& r) { return r.extinct; }));
     if (extinctCount > 0) std::cout << "  " << extinctCount << " of " << seedCount << " runs went extinct\n";
 
     std::cout << "Finished in " << elapsed << "s of real time. Wrote " << seedCount << " CSV files like "
