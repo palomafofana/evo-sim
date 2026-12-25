@@ -20,8 +20,11 @@ struct Creature {
 
     Vec2 position;
     float heading = 0.0f;  // direction of travel in radians
+    float facing = 0.0f;   // smoothed heading, only for drawing (the rules never read it)
     float energy = 0.0f;
     float age = 0.0f;      // seconds
+    float digestTimer = 0.0f;  // seconds of rest left after a kill (only with diets on)
+    bool sprinting = false;    // chasing prey right now (only with diets on)
     int childrenCount = 0;
 
     bool alive = true;  // set to false on death; removed at the end of the step

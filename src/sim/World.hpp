@@ -45,6 +45,10 @@ public:
     float energyCapacity(const Creature& creature) const;
     float energyCostPerSecond(const Creature& creature) const;
     bool canEat(const Creature& predator, const Creature& prey) const;
+    bool canGraze(const Creature& creature) const;         // does it bother with plants?
+    float plantDigestion(const Creature& creature) const;  // fraction of a plant's energy it gets
+    float meatDigestion(const Creature& creature) const;   // same for meat
+    float currentSpeed(const Creature& creature) const;    // includes sprinting and resting
     float currentFoodSpawnRate() const;  // includes the seasonal swing, if enabled
 
 private:
@@ -62,6 +66,7 @@ private:
 
     Config config_;
     Random rng_;
+    Random colorRng_;  // only for the colour gene, so colours never affect a run
 
     float time_ = 0.0f;
     float foodSpawnAccumulator_ = 0.0f;  // fractional food items carried over between steps

@@ -22,6 +22,9 @@ struct StatsSample {
     TraitSummary speed;
     TraitSummary size;
     TraitSummary sense;
+    TraitSummary diet;
+    int grazers = 0;  // eat only plants
+    int hunters = 0;  // eat only meat (everyone else is an omnivore)
     float meanGeneration = 0.0f;
     int maxGeneration = 0;
     WorldCounters counters;

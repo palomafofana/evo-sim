@@ -32,6 +32,8 @@ PANELS = [
     ("speed_mean", "speed_sd", "speed (px/s)"),
     ("size_mean", "size_sd", "size (px)"),
     ("sense_mean", "sense_sd", "sense (px)"),
+    ("diet_mean", "diet_sd", "diet (0 = plants, 1 = meat)"),
+    ("hunters", None, "hunters (diet above 0.7)"),
 ]
 
 
@@ -98,7 +100,11 @@ def main():
     for path in sorted(args.csv_files):
         groups.setdefault(group_name(path), []).append(read_csv(path))
 
-    fig, axes = plt.subplots(2, 2, figsize=(12, 8), sharex=True)
+    # CSV files from before the diet gene don't have its columns: skip those panels.
+    all_runs = [run for runs in groups.values() for run in runs]
+    PANELS[:] = [panel for panel in PANELS if all(panel[0] in run for run in all_runs)]
+
+    fig, axes = plt.subplots(2, len(PANELS) // 2, figsize=(4 * len(PANELS) // 2 + 4, 8), sharex=True)
     colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
     for i, (label, runs) in enumerate(groups.items()):
         plot_group(axes.flat, label, runs, colors[i % len(colors)])

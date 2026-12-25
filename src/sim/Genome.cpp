@@ -1,6 +1,7 @@
 #include "sim/Genome.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -26,18 +27,27 @@ float initialGene(const GeneRange& range, const Config& config, Random& rng) {
 
 }  // namespace
 
-Genome Genome::makeInitial(const Config& config, Random& rng) {
+Genome Genome::makeInitial(const Config& config, Random& rng, Random& colorRng) {
     Genome genome;
     genome.speed = initialGene(config.speedGene, config, rng);
     genome.size = initialGene(config.sizeGene, config, rng);
     genome.sense = initialGene(config.senseGene, config, rng);
+    genome.diet = config.dietEnabled ? rng.uniform(config.dietGene.min, config.dietGene.max)
+                                     : config.dietGene.initial;
+    genome.hue = colorRng.uniform(0.0f, 1.0f);  // every founder starts its own colour family
     return genome;
 }
 
-Genome Genome::mutatedCopy(const Config& config, Random& rng) const {
+Genome Genome::mutatedCopy(const Config& config, Random& rng, Random& colorRng) const {
     Genome child = *this;
     child.speed = mutateGene(child.speed, config.speedGene, config, rng);
     child.size = mutateGene(child.size, config.sizeGene, config, rng);
     child.sense = mutateGene(child.sense, config.senseGene, config, rng);
+    if (config.dietEnabled) {
+        child.diet = mutateGene(child.diet, config.dietGene, config, rng);
+    }
+    // Hue is a circle, so it wraps around instead of stopping at an end.
+    child.hue += colorRng.normal(0.0f, config.hueMutationStrength);
+    child.hue -= std::floor(child.hue);
     return child;
 }

@@ -32,10 +32,17 @@ struct Config {
     GeneRange speedGene{10.0f, 200.0f, 60.0f};
     GeneRange sizeGene{3.0f, 16.0f, 6.0f};
     GeneRange senseGene{10.0f, 200.0f, 60.0f};
+    // Diet: 0 = pure plant-eater, 1 = pure meat-eater. Unlike the other genes, founders
+    // are spread evenly over the whole range, so every way of life gets a try.
+    GeneRange dietGene{0.0f, 1.0f, 0.5f};
 
     // ---- Mutation -----------------------------------------------------------
     float mutationChance = 0.3f;     // probability that each gene mutates in a child
     float mutationStrength = 0.05f;  // std-dev of a mutation, as a fraction of the gene's range
+
+    // The colour gene has no effect on survival. Every child's hue drifts slightly,
+    // so relatives look alike and you can watch families spread or die out.
+    float hueMutationStrength = 0.012f;  // std-dev, as a fraction of the colour wheel
 
     // ---- Food ---------------------------------------------------------------
     int initialFood = 400;
@@ -68,6 +75,25 @@ struct Config {
     float predationSizeRatio = 1.3f;   // can eat creatures at least this many times smaller (by size)
     float bodyEnergyPerMass = 1.0f;    // energy contained in a body, besides its stored energy
     float predationEfficiency = 0.6f;  // fraction of the prey's energy the predator actually gets
+
+    // ---- Diet ---------------------------------------------------------------
+    // A gut that is good at plants is bad at meat, and the other way round:
+    // a creature gets (1 - diet) of a plant's energy and `diet` of a meal of meat.
+    bool dietEnabled = true;       // off = everyone eats everything at full value
+    float minDietToHunt = 0.3f;    // below this, a creature never attacks others
+    float maxDietToGraze = 0.7f;   // above this, a creature ignores plants
+    float minDietGap = 0.3f;       // prey must be at least this much more plant-eating than its hunter
+
+    // Hunting with diets on. These were tuned over several seeds so that grazers and
+    // hunters usually coexist. Without the sprint, grazers evolve to outrun hunters;
+    // without the long digestion, hunters eat everything and then starve.
+    float hunterSizeRatio = 0.7f;       // size ratio a pure meat-eater needs (blends from predationSizeRatio)
+    float hunterEfficiency = 0.9f;      // used instead of predationEfficiency
+    float hunterEnergyPerMass = 2.5f;   // used instead of bodyEnergyPerMass; also what a child's body costs
+    float sprintFactor = 2.6f;          // speed boost while chasing prey (movement cost grows with its square)
+    float digestSeconds = 20.0f;        // after a kill, a hunter rests this long
+    float noticeThreatFraction = 0.3f;  // hunters stalk: prey notice them only within this fraction of `sense`
+    float biteReach = 1.0f;             // extra bite range, as a fraction of the prey's radius
 
     // ---- Behaviour ----------------------------------------------------------
     float wanderTurnRate = 2.0f;  // how quickly the heading drifts when wandering (radians/s, roughly)

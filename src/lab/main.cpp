@@ -55,6 +55,7 @@ void printUsage() {
         "  --creatures N      starting population (default 150)\n"
         "  --world WxH        world size in px, e.g. 3200x1800 (default 1600x900)\n"
         "  --no-predation     disable creatures eating each other\n"
+        "  --no-diet          disable the diet gene (everyone eats plants and meat equally well)\n"
         "  --seasons          make the food rate oscillate over time\n"
         "  --quiet            only print the final summary\n";
 }
@@ -89,6 +90,7 @@ bool parseArguments(int argc, char** argv, Config& config, LabOptions& options) 
             config.worldHeight = std::stof(value.substr(x + 1));
         }
         else if (arg == "--no-predation") config.predationEnabled = false;
+        else if (arg == "--no-diet") config.dietEnabled = false;
         else if (arg == "--seasons") config.seasonsEnabled = true;
         else if (arg == "--quiet") options.quiet = true;
         else if (arg == "--help" || arg == "-h") { printUsage(); std::exit(0); }
@@ -107,6 +109,9 @@ void printSample(const StatsSample& s) {
               << "  speed=" << s.speed.mean
               << "  size=" << s.size.mean
               << "  sense=" << s.sense.mean
+              << "  diet=" << s.diet.mean
+              << "  grazers=" << s.grazers
+              << "  hunters=" << s.hunters
               << "  gen(max)=" << s.maxGeneration << "\n";
 }
 
@@ -262,6 +267,11 @@ int runMany(const Config& baseConfig, const LabOptions& options) {
         print("speed     ", acrossSeeds(survivors, [](const StatsSample& s) { return static_cast<double>(s.speed.mean); }));
         print("size      ", acrossSeeds(survivors, [](const StatsSample& s) { return static_cast<double>(s.size.mean); }));
         print("sense     ", acrossSeeds(survivors, [](const StatsSample& s) { return static_cast<double>(s.sense.mean); }));
+        if (baseConfig.dietEnabled) {
+            print("diet      ", acrossSeeds(survivors, [](const StatsSample& s) { return static_cast<double>(s.diet.mean); }));
+            print("grazers   ", acrossSeeds(survivors, [](const StatsSample& s) { return static_cast<double>(s.grazers); }));
+            print("hunters   ", acrossSeeds(survivors, [](const StatsSample& s) { return static_cast<double>(s.hunters); }));
+        }
     }
 
     if (extinctCount > 0) std::cout << "  " << extinctCount << " of " << seedCount << " runs went extinct\n";

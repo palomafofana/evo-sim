@@ -11,11 +11,15 @@ constexpr float kPi = 3.14159265358979f;
 // 5x5 cells, and a small one touches 1 to 4.
 constexpr float kGridCellSize = 100.0f;
 
+// Gives the colour generator a different stream from the main one.
+constexpr std::uint32_t kColorSeedMask = 0x9E3779B9u;
+
 }  // namespace
 
 World::World(const Config& config)
     : config_(config),
       rng_(config.seed),
+      colorRng_(config.seed ^ kColorSeedMask),
       foodGrid_(config.worldWidth, config.worldHeight, kGridCellSize),
       creatureGrid_(config.worldWidth, config.worldHeight, kGridCellSize) {
     reset(config.seed);
@@ -24,6 +28,7 @@ World::World(const Config& config)
 void World::reset(std::uint32_t seed) {
     config_.seed = seed;
     rng_.reseed(seed);
+    colorRng_.reseed(seed ^ kColorSeedMask);
 
     time_ = 0.0f;
     foodSpawnAccumulator_ = 0.0f;
@@ -71,15 +76,18 @@ void World::step() {
 }
 
 void World::updateCreature(size_t index) {
-    chooseHeading(index);
-
     Creature& creature = creatures_[index];
+    creature.sprinting = false;
+    creature.digestTimer = std::max(0.0f, creature.digestTimer - config_.dt);
+    const bool resting = creature.digestTimer > 0.0f;
+
+    if (!resting) chooseHeading(index);
     moveCreature(creature);
 
     creature.energy -= energyCostPerSecond(creature) * config_.dt;
     creature.age += config_.dt;
 
-    eat(index);
+    if (!resting) eat(index);
 
     if (creature.energy <= 0.0f) {
         creature.alive = false;
@@ -103,6 +111,9 @@ void World::chooseHeading(size_t index) {
     // Nearest threat and nearest prey, from one pass over nearby creatures.
     const Creature* nearestThreat = nullptr;
     float threatDistanceSquared = senseSquared;
+    if (config_.dietEnabled) {
+        threatDistanceSquared *= config_.noticeThreatFraction * config_.noticeThreatFraction;
+    }
     const Creature* nearestPrey = nullptr;
     float preyDistanceSquared = senseSquared;
 
@@ -130,21 +141,24 @@ void World::chooseHeading(size_t index) {
 
     const Food* nearestFood = nullptr;
     float foodDistanceSquared = senseSquared;
-    foodGrid_.forEachNear(self.position, self.genome.sense, [&](int foodIndex) {
-        const Food& food = food_[foodIndex];
-        if (!food.alive) return;
-        float d2 = distanceSquared(self.position, food.position);
-        if (d2 < foodDistanceSquared) {
-            foodDistanceSquared = d2;
-            nearestFood = &food;
-        }
-    });
+    if (canGraze(self)) {
+        foodGrid_.forEachNear(self.position, self.genome.sense, [&](int foodIndex) {
+            const Food& food = food_[foodIndex];
+            if (!food.alive) return;
+            float d2 = distanceSquared(self.position, food.position);
+            if (d2 < foodDistanceSquared) {
+                foodDistanceSquared = d2;
+                nearestFood = &food;
+            }
+        });
+    }
 
     // Go for whichever target is closer.
     if (nearestFood != nullptr && foodDistanceSquared <= preyDistanceSquared) {
         self.heading = angleTowards(self.position, nearestFood->position);
     } else if (nearestPrey != nullptr) {
         self.heading = angleTowards(self.position, nearestPrey->position);
+        self.sprinting = config_.dietEnabled;
     } else {
         // Random walk on the heading. Scaling the noise by sqrt(dt) keeps the
         // wandering the same if you change the timestep (as in Brownian motion).
@@ -153,7 +167,7 @@ void World::chooseHeading(size_t index) {
 }
 
 void World::moveCreature(Creature& creature) {
-    creature.position += Vec2::fromAngle(creature.heading) * (creature.genome.speed * config_.dt);
+    creature.position += Vec2::fromAngle(creature.heading) * (currentSpeed(creature) * config_.dt);
 
     // Bounce off the walls by reflecting the heading.
     const float r = creature.genome.size;
@@ -171,33 +185,50 @@ void World::moveCreature(Creature& creature) {
         creature.position.y = config_.worldHeight - r;
         creature.heading = -creature.heading;
     }
+
+    // Turn the drawn body smoothly towards the heading, the short way round.
+    float turn = std::remainder(creature.heading - creature.facing, 2.0f * kPi);
+    creature.facing += turn * std::min(1.0f, 10.0f * config_.dt);
 }
 
 void World::eat(size_t index) {
     Creature& self = creatures_[index];
 
     // Food: eaten when it touches the creature's body.
-    const float reach = self.genome.size + config_.foodRadius;
-    foodGrid_.forEachNear(self.position, reach, [&](int foodIndex) {
-        Food& food = food_[foodIndex];
-        if (food.alive && distanceSquared(self.position, food.position) <= reach * reach) {
-            food.alive = false;  // flag it, so no one else can eat it this step
-            self.energy += config_.foodEnergy;
-        }
-    });
+    if (canGraze(self)) {
+        const float reach = self.genome.size + config_.foodRadius;
+        const float energyPerFood = config_.foodEnergy * plantDigestion(self);
+        foodGrid_.forEachNear(self.position, reach, [&](int foodIndex) {
+            Food& food = food_[foodIndex];
+            if (food.alive && distanceSquared(self.position, food.position) <= reach * reach) {
+                food.alive = false;  // flag it, so no one else can eat it this step
+                self.energy += energyPerFood;
+            }
+        });
+    }
 
-    // Prey: eaten when its centre is inside the predator's body.
+    // Prey: eaten when its centre is inside the predator's body. With diets on,
+    // the bite also reaches part of the prey's own radius (1 = bodies touching).
     if (config_.predationEnabled) {
         const float bodyRadius = self.genome.size;
-        creatureGrid_.forEachNear(self.position, bodyRadius, [&](int otherIndex) {
+        const float meatEfficiency = meatDigestion(self) *
+                                     (config_.dietEnabled ? config_.hunterEfficiency : config_.predationEfficiency);
+        const float energyPerMass = config_.dietEnabled ? config_.hunterEnergyPerMass : config_.bodyEnergyPerMass;
+        const float bitePerPreyRadius = config_.dietEnabled ? config_.biteReach : 0.0f;
+        // Look as far as the biggest prey anyone this size could take.
+        const float searchRadius = bodyRadius * (1.0f + bitePerPreyRadius / std::min(1.0f, config_.hunterSizeRatio));
+        creatureGrid_.forEachNear(self.position, searchRadius, [&](int otherIndex) {
             if (static_cast<size_t>(otherIndex) == index) return;
             Creature& prey = creatures_[otherIndex];
+            if (self.digestTimer > 0.0f) return;  // one kill at a time
             if (!prey.alive || !canEat(self, prey)) return;
-            if (distanceSquared(self.position, prey.position) <= bodyRadius * bodyRadius) {
+            const float reach = bodyRadius + bitePerPreyRadius * prey.genome.size;
+            if (distanceSquared(self.position, prey.position) <= reach * reach) {
                 prey.alive = false;
                 counters_.predations++;
-                float preyValue = prey.energy + config_.bodyEnergyPerMass * prey.mass();
-                self.energy += config_.predationEfficiency * preyValue;
+                float preyValue = prey.energy + energyPerMass * prey.mass();
+                self.energy += meatEfficiency * preyValue;
+                if (config_.dietEnabled) self.digestTimer = config_.digestSeconds;
             }
         });
     }
@@ -215,11 +246,21 @@ void World::tryReproduce(Creature& parent) {
     child.id = nextCreatureId_++;
     child.parentId = parent.id;
     child.generation = parent.generation + 1;
-    child.genome = parent.genome.mutatedCopy(config_, rng_);
+    child.genome = parent.genome.mutatedCopy(config_, rng_, colorRng_);
     child.heading = rng_.angle();
+    child.facing = child.heading;
     child.position = parent.position + Vec2::fromAngle(child.heading) * parent.genome.size;
 
-    // Split the parent's energy in half. Energy is conserved: no free lunch.
+    // With diets on, the parent first pays for building the child's body: the same
+    // energy a hunter would get out of it. Otherwise bodies would be free food, and
+    // hunters could live forever by eating their own newborns.
+    if (config_.dietEnabled) {
+        const float bodyCost = config_.hunterEnergyPerMass * child.mass();
+        if (parent.energy <= bodyCost) return;  // can't afford it; try again next step
+        parent.energy -= bodyCost;
+    }
+
+    // Split what is left in half.
     parent.energy *= 0.5f;
     child.energy = std::min(parent.energy, energyCapacity(child));
     parent.childrenCount++;
@@ -269,9 +310,14 @@ float World::energyCapacity(const Creature& creature) const {
     return config_.energyCapacityPerMass * creature.mass();
 }
 
+float World::currentSpeed(const Creature& creature) const {
+    if (creature.digestTimer > 0.0f) return 0.0f;
+    return creature.genome.speed * (creature.sprinting ? config_.sprintFactor : 1.0f);
+}
+
 float World::energyCostPerSecond(const Creature& creature) const {
     const float mass = creature.mass();
-    const float speed = creature.genome.speed;
+    const float speed = currentSpeed(creature);
 
     float basal = config_.basalCost * std::pow(mass, 0.75f);
     float movement = config_.movementCost * mass * speed * speed;
@@ -280,8 +326,32 @@ float World::energyCostPerSecond(const Creature& creature) const {
 }
 
 bool World::canEat(const Creature& predator, const Creature& prey) const {
-    return config_.predationEnabled &&
-           predator.genome.size >= prey.genome.size * config_.predationSizeRatio;
+    if (!config_.predationEnabled) return false;
+
+    float sizeRatio = config_.predationSizeRatio;
+    if (config_.dietEnabled) {
+        const float diet = predator.genome.diet;
+        if (diet < config_.minDietToHunt) return false;  // harmless, however big it is
+
+        if (diet - prey.genome.diet < config_.minDietGap) return false;  // hunters leave their own kind alone
+
+        // Meat-eaters have better jaws: the more specialised, the bigger the prey they can take.
+        float jaws = (diet - config_.minDietToHunt) / (1.0f - config_.minDietToHunt);
+        sizeRatio += (config_.hunterSizeRatio - sizeRatio) * jaws;
+    }
+    return predator.genome.size >= prey.genome.size * sizeRatio;
+}
+
+bool World::canGraze(const Creature& creature) const {
+    return !config_.dietEnabled || creature.genome.diet <= config_.maxDietToGraze;
+}
+
+float World::plantDigestion(const Creature& creature) const {
+    return config_.dietEnabled ? 1.0f - creature.genome.diet : 1.0f;
+}
+
+float World::meatDigestion(const Creature& creature) const {
+    return config_.dietEnabled ? creature.genome.diet : 1.0f;
 }
 
 float World::currentFoodSpawnRate() const {
@@ -302,9 +372,10 @@ Food World::makeRandomFood() {
 Creature World::makeInitialCreature() {
     Creature creature;
     creature.id = nextCreatureId_++;
-    creature.genome = Genome::makeInitial(config_, rng_);
+    creature.genome = Genome::makeInitial(config_, rng_, colorRng_);
     creature.position = {rng_.uniform(0.0f, config_.worldWidth), rng_.uniform(0.0f, config_.worldHeight)};
     creature.heading = rng_.angle();
+    creature.facing = creature.heading;
     creature.energy = config_.startingEnergyFraction * energyCapacity(creature);
     return creature;
 }

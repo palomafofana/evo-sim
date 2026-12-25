@@ -41,7 +41,16 @@ StatsSample takeSample(const World& world) {
     sample.speed = summarize(creatures, [](const Creature& c) { return c.genome.speed; });
     sample.size = summarize(creatures, [](const Creature& c) { return c.genome.size; });
     sample.sense = summarize(creatures, [](const Creature& c) { return c.genome.sense; });
+    sample.diet = summarize(creatures, [](const Creature& c) { return c.genome.diet; });
     sample.counters = world.counters();
+
+    const Config& config = world.config();
+    if (config.dietEnabled) {
+        for (const Creature& c : creatures) {
+            if (c.genome.diet < config.minDietToHunt) sample.grazers++;
+            if (c.genome.diet > config.maxDietToGraze) sample.hunters++;
+        }
+    }
 
     double generationSum = 0.0;
     for (const Creature& c : creatures) {
@@ -69,12 +78,14 @@ void StatsHistory::clear() {
 void StatsHistory::writeCsvHeader(std::ostream& out) {
     out << "time,population,food,food_rate,"
            "speed_mean,speed_sd,size_mean,size_sd,sense_mean,sense_sd,"
-           "generation_mean,generation_max,births,starvations,predations\n";
+           "generation_mean,generation_max,births,starvations,predations,"
+           "diet_mean,diet_sd,grazers,hunters\n";
 }
 
 void StatsHistory::writeCsvRow(std::ostream& out, const StatsSample& s) {
     out << s.time << ',' << s.population << ',' << s.foodCount << ',' << s.foodSpawnRate << ','
         << s.speed.mean << ',' << s.speed.stddev << ',' << s.size.mean << ',' << s.size.stddev << ','
         << s.sense.mean << ',' << s.sense.stddev << ',' << s.meanGeneration << ',' << s.maxGeneration << ','
-        << s.counters.births << ',' << s.counters.starvations << ',' << s.counters.predations << '\n';
+        << s.counters.births << ',' << s.counters.starvations << ',' << s.counters.predations << ','
+        << s.diet.mean << ',' << s.diet.stddev << ',' << s.grazers << ',' << s.hunters << '\n';
 }
