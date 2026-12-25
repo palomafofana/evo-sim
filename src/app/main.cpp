@@ -78,6 +78,7 @@ void applyEnvironment(App& app) {
         Config& config = simulation->world.config();
         config.foodSpawnPerSecond = app.environment.foodSpawnPerSecond;
         config.predationEnabled = app.environment.predationEnabled;
+        config.dietEnabled = app.environment.dietEnabled;
         config.seasonsEnabled = app.environment.seasonsEnabled;
     }
 }
@@ -142,6 +143,10 @@ void handleSharedKeys(App& app) {
         environment.predationEnabled = !environment.predationEnabled;
         changed = true;
     }
+    if (IsKeyPressed(KEY_D)) {
+        environment.dietEnabled = !environment.dietEnabled;
+        changed = true;
+    }
     if (IsKeyPressed(KEY_S)) {
         environment.seasonsEnabled = !environment.seasonsEnabled;
         changed = true;
@@ -173,6 +178,7 @@ void handleGridInput(App& app) {
         }
         if (CheckCollisionPointRec(mouse, tiles[i])) {
             app.focusedIndex = i;
+            app.view.zoom = 1.0f;
             return;
         }
     }
@@ -195,6 +201,23 @@ int pickCreatureAt(const World& world, Vec2 point, float maxDistance) {
     return bestId;
 }
 
+// Zoom with the mouse wheel, keeping the point under the cursor where it is.
+void handleZoom(const World& world, ViewState& view) {
+    const float wheel = GetMouseWheelMove();
+    if (wheel == 0.0f) return;
+
+    const Vector2 mouse = GetMousePosition();
+    const Vector2 before = GetScreenToWorld2D(mouse, Renderer::focusCamera(world, view));
+    view.zoom = std::clamp(view.zoom * std::exp(wheel * 0.15f), 1.0f, 12.0f);
+
+    // Pick the centre that puts `before` back under the cursor, but stay inside the world.
+    const Rectangle area = Renderer::focusWorldArea();
+    const float scale = Renderer::focusCamera(world, view).zoom;
+    view.zoomCenter = {
+        std::clamp(before.x - (mouse.x - area.x - area.width * 0.5f) / scale, 0.0f, world.config().worldWidth),
+        std::clamp(before.y - (mouse.y - area.y - area.height * 0.5f) / scale, 0.0f, world.config().worldHeight)};
+}
+
 void handleFocusInput(App& app) {
     Simulation& simulation = *app.simulations[static_cast<size_t>(app.focusedIndex)];
 
@@ -214,8 +237,10 @@ void handleFocusInput(App& app) {
         simulation.restart();
     }
 
+    handleZoom(simulation.world, app.view);
+
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-        Camera2D camera = Renderer::cameraFor(simulation.world, Renderer::focusWorldArea());
+        Camera2D camera = Renderer::focusCamera(simulation.world, app.view);
         Vector2 mouse = GetScreenToWorld2D(GetMousePosition(), camera);
         float clickRadius = 20.0f / camera.zoom;  // 20 screen pixels, in world units
         simulation.selectedId = pickCreatureAt(simulation.world, {mouse.x, mouse.y}, clickRadius);

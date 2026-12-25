@@ -2,7 +2,7 @@
 
 An evolution simulator in C++20, written from scratch. Physics, evolution and statistics are all hand-written; only the window and drawing use [raylib](https://www.raylib.com/).
 
-**Stage 2 (this stage): a 2D ecosystem.** Creatures wander, eat food, eat each other and reproduce. Each one carries three genes, `speed`, `size` and `sense` (vision radius). Every gene has an energy cost, so each is a trade-off. Nobody writes a fitness function. Creatures that gain energy faster than they spend it have more children, and their genes spread.
+**Stage 2 (this stage): a 2D ecosystem.** Creatures wander, eat food, eat each other and reproduce. Each one carries four genes that affect survival: `speed`, `size`, `sense` (vision radius) and `diet` (plants to meat). Each is a trade-off: the first three cost energy, and a gut that is good at one food is bad at the other. A fifth gene, colour, has no effect on survival. Nobody writes a fitness function. Creatures that gain energy faster than they spend it have more children, and their genes spread.
 
 ## Setup (macOS)
 
@@ -57,6 +57,7 @@ The viewer runs several independent worlds at once, one per seed, all in the sam
 | `X` | close this world |
 | `R` | restart this world with the same seed (same environment = identical replay) |
 | `N` | single step while paused |
+| scroll | zoom in and out around the cursor |
 | click | inspect a creature: its genes, energy, generation and costs |
 
 **Everywhere:**
@@ -67,12 +68,23 @@ The viewer runs several independent worlds at once, one per seed, all in the sam
 | `]` / `[` | double / halve simulation speed (x0.25 to x256) |
 | `UP` / `DOWN` | raise / lower the food rate, in every world |
 | `P` | toggle predation, in every world |
+| `D` | toggle the diet gene, in every world |
 | `S` | toggle seasons (food rate swings up and down over time), in every world |
 | `V` | show every creature's vision radius |
 
 Quit by closing the window (or Cmd+Q). ESC only takes you back to the grid.
 
-A creature's colour shows its speed gene (blue = slow, purple = medium, red = fast). Its radius is its size gene. In focus mode, the four plots along the bottom show population and the mean ± one standard deviation of each gene.
+You can read a creature's genes from its body:
+
+| Gene | What you see |
+|---|---|
+| size | body area |
+| speed | fast creatures are long and thin, and their tails beat faster |
+| sense | eye size |
+| diet | meat-eaters have a pointed snout and forward-facing eyes; plant-eaters have a round head with eyes on the sides |
+| colour | relatives share a colour, so you can watch families spread or die out |
+
+A hunter whose tail hangs still is digesting a kill. In focus mode, the plots along the bottom show population, the mean ± one standard deviation of speed, size and sense, and a histogram of current diets (with a square-root scale, so the few hunters stay visible).
 
 Try opening the same seed twice (`./build/release/evosim 7 7`): the two worlds stay identical, because the simulation is deterministic.
 
@@ -110,9 +122,21 @@ Each step (1/60 simulated second):
    - **dies** if its energy runs out.
    - **reproduces** asexually when its energy reaches 80% of its capacity (`5 * mass`). The energy is split in half, and the child gets a mutated copy of the genome: each gene has a 30% chance of a Gaussian nudge.
 
+With diets on (the default), a creature gets `1 - diet` of a plant's energy and `diet` of a meal of meat. Below 0.3 it never hunts, and above 0.7 it ignores plants. Hunters can take bigger prey the more specialised they are, sprint while chasing, and rest for 20 seconds after a kill. A parent also pays for its child's body, so bodies are never free energy.
+
 All the numbers are in [`src/sim/Config.hpp`](src/sim/Config.hpp).
 
-### What evolves (seed 42, 1200 simulated seconds)
+### Grazers and hunters (diets on)
+
+Founders start with every diet from 0 to 1. The population usually splits into two groups: many small, fast **grazers** and fewer, bigger **hunters**. Over 20 seeds (700 to 719) and 1800 simulated seconds, both were still alive in 16 runs. Numbers swing a lot and vary widely by seed: from 0 to 113 hunters at the end. In the other runs the hunters died out.
+
+```bash
+./build/release/evolab --seconds 1800 --seed 700 --seeds 20 --out runs/diet.csv
+```
+
+**A bug worth remembering.** In an early version a child's body cost its parent nothing. Hunters evolved to give birth and immediately eat the newborn, which gave them endless free energy. The populations looked healthy, but the counter showed over 800 kills per second. Evolution will find any hole in the energy rules.
+
+### What evolves without the diet gene (`--no-diet`, seed 42, 1200 simulated seconds)
 
 | Environment | speed | size | sense | Why |
 |---|---|---|---|---|
@@ -157,5 +181,6 @@ Design decisions worth knowing:
 
 - Sexual reproduction with crossover (find a mate in range, mix the genes).
 - Regions of the world with different food density, to watch **speciation**.
+- Seasons or patchy food, to see when hunters survive best.
 - Genes for behaviour: flee distance, or an aggressiveness threshold.
 - Profile with Instruments, then replace the grid's `vector<vector<int>>` with a flat counting-sort layout and compare.
