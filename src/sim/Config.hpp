@@ -33,8 +33,10 @@ struct Config {
     GeneRange sizeGene{3.0f, 16.0f, 6.0f};
     GeneRange senseGene{10.0f, 200.0f, 60.0f};
     // Diet: 0 = pure plant-eater, 1 = pure meat-eater. Unlike the other genes, founders
-    // are spread evenly over the whole range, so every way of life gets a try.
+    // cover the whole range, so every way of life gets a try. The skew makes most of them
+    // plant-eaters (1 = even spread, higher = fewer hunters), as in a real food chain.
     GeneRange dietGene{0.0f, 1.0f, 0.5f};
+    float founderDietSkew = 8.0f;
 
     // ---- Mutation -----------------------------------------------------------
     float mutationChance = 0.3f;     // probability that each gene mutates in a child
@@ -92,6 +94,7 @@ struct Config {
     float hunterEnergyPerMass = 2.5f;   // used instead of bodyEnergyPerMass; also what a child's body costs
     float sprintFactor = 2.6f;          // speed boost while chasing prey (movement cost grows with its square)
     float digestSeconds = 20.0f;        // after a kill, a hunter rests this long
+    float restingSpeedFactor = 0.1f;    // how fast it drifts while resting, as a fraction of its speed
     float noticeThreatFraction = 0.3f;  // hunters stalk: prey notice them only within this fraction of `sense`
     float biteReach = 1.0f;             // extra bite range, as a fraction of the prey's radius
 

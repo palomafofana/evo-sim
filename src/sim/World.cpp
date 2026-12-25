@@ -311,7 +311,7 @@ float World::energyCapacity(const Creature& creature) const {
 }
 
 float World::currentSpeed(const Creature& creature) const {
-    if (creature.digestTimer > 0.0f) return 0.0f;
+    if (creature.digestTimer > 0.0f) return creature.genome.speed * config_.restingSpeedFactor;
     return creature.genome.speed * (creature.sprinting ? config_.sprintFactor : 1.0f);
 }
 

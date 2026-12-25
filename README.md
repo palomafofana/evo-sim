@@ -81,10 +81,10 @@ You can read a creature's genes from its body:
 | size | body area |
 | speed | fast creatures are long and thin, and their tails beat faster |
 | sense | eye size |
-| diet | meat-eaters have a pointed snout and forward-facing eyes; plant-eaters have a round head with eyes on the sides |
+| diet | hunters have a red rim, swept-back fins, stripes and a pointed snout; plant-eaters have none of these, and a round head with eyes on the sides |
 | colour | relatives share a colour, so you can watch families spread or die out |
 
-A hunter whose tail hangs still is digesting a kill. In focus mode, the plots along the bottom show population, the mean ± one standard deviation of speed, size and sense, and a histogram of current diets (with a square-root scale, so the few hunters stay visible).
+A hunter drifting slowly with its eyes shut is resting after a kill. In focus mode, the plots along the bottom show population, the mean ± one standard deviation of speed, size and sense, and a histogram of current diets (with a square-root scale, so the few hunters stay visible).
 
 Try opening the same seed twice (`./build/release/evosim 7 7`): the two worlds stay identical, because the simulation is deterministic.
 
@@ -122,13 +122,13 @@ Each step (1/60 simulated second):
    - **dies** if its energy runs out.
    - **reproduces** asexually when its energy reaches 80% of its capacity (`5 * mass`). The energy is split in half, and the child gets a mutated copy of the genome: each gene has a 30% chance of a Gaussian nudge.
 
-With diets on (the default), a creature gets `1 - diet` of a plant's energy and `diet` of a meal of meat. Below 0.3 it never hunts, and above 0.7 it ignores plants. Hunters can take bigger prey the more specialised they are, sprint while chasing, and rest for 20 seconds after a kill. A parent also pays for its child's body, so bodies are never free energy.
+With diets on (the default), a creature gets `1 - diet` of a plant's energy and `diet` of a meal of meat. Below 0.3 it never hunts, and above 0.7 it ignores plants. Hunters can take bigger prey the more specialised they are, sprint while chasing, and rest for 20 seconds after a kill, drifting slowly. A parent also pays for its child's body, so bodies are never free energy.
 
 All the numbers are in [`src/sim/Config.hpp`](src/sim/Config.hpp).
 
 ### Grazers and hunters (diets on)
 
-Founders start with every diet from 0 to 1. The population usually splits into two groups: many small, fast **grazers** and fewer, bigger **hunters**. Over 20 seeds (700 to 719) and 1800 simulated seconds, both were still alive in 16 runs. Numbers swing a lot and vary widely by seed: from 0 to 113 hunters at the end. In the other runs the hunters died out.
+Founders start with every diet from 0 to 1, but most are plant-eaters. The population usually splits into two groups: many small, fast **grazers** and fewer, bigger **hunters**. Hunters boom in the first few minutes, then thin out as grazers evolve to be faster. Over 20 seeds (700 to 719) and 1800 simulated seconds, both were still alive in 15 runs. In 4 the hunters died out, and in 1 everything did. Numbers vary widely by seed: from 0 to 218 hunters at the end.
 
 ```bash
 ./build/release/evolab --seconds 1800 --seed 700 --seeds 20 --out runs/diet.csv

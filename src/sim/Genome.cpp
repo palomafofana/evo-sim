@@ -32,8 +32,11 @@ Genome Genome::makeInitial(const Config& config, Random& rng, Random& colorRng) 
     genome.speed = initialGene(config.speedGene, config, rng);
     genome.size = initialGene(config.sizeGene, config, rng);
     genome.sense = initialGene(config.senseGene, config, rng);
-    genome.diet = config.dietEnabled ? rng.uniform(config.dietGene.min, config.dietGene.max)
-                                     : config.dietGene.initial;
+    genome.diet = config.dietGene.initial;
+    if (config.dietEnabled) {
+        float skewed = std::pow(rng.uniform(0.0f, 1.0f), config.founderDietSkew);
+        genome.diet = config.dietGene.min + config.dietGene.width() * skewed;
+    }
     genome.hue = colorRng.uniform(0.0f, 1.0f);  // every founder starts its own colour family
     return genome;
 }

@@ -28,18 +28,19 @@ float fractionOf(float value, const GeneRange& range) {
     return std::clamp((value - range.min) / range.width(), 0.0f, 1.0f);
 }
 
-// Creature colour is its neutral colour gene: relatives share a hue. The greens
-// (80 to 160 degrees) are skipped so creatures can't be confused with food.
+// Creature colour is its neutral colour gene: relatives share a hue. Families run
+// from teal through blue and purple to pink. Green is left out because it means
+// food, and red because it marks hunters.
 Color colorForCreature(const Creature& creature) {
-    float hue = std::fmod(160.0f + 280.0f * creature.genome.hue, 360.0f);
+    float hue = 165.0f + 160.0f * creature.genome.hue;
     return ColorFromHSV(hue, 0.65f, 0.95f);
 }
 
 // Draws one creature so that every gene can be seen:
 //   size  -> body area         speed -> long, thin body and a faster tail
-//   sense -> eye size          diet  -> meat-eaters have a pointed snout and
-//   hue   -> colour                     forward-facing eyes, plant-eaters a round
-//                                       head with eyes on the sides (as in nature)
+//   sense -> eye size          diet  -> hunters have a red rim, fins, stripes, a
+//   hue   -> colour                     pointed snout and forward-facing eyes; plant-
+//                                       eaters a round head with eyes on the sides
 // `radius` is in world units and `zoom` is screen pixels per world unit. Details
 // too small to see are skipped, which keeps many small tiles fast to draw.
 void drawCreature(const Creature& creature, const Config& config, float time, float radius, float zoom) {
@@ -47,6 +48,11 @@ void drawCreature(const Creature& creature, const Config& config, float time, fl
     const float sense = fractionOf(creature.genome.sense, config.senseGene);
     const float diet = config.dietEnabled ? fractionOf(creature.genome.diet, config.dietGene) : 0.0f;
     const float pixels = radius * zoom;
+    const bool resting = creature.digestTimer > 0.0f;
+
+    // How much of a hunter it is: 0 for anything that never attacks, 1 for a pure meat-eater.
+    const float menace = config.dietEnabled ? std::clamp((diet - config.minDietToHunt) / (1.0f - config.minDietToHunt), 0.0f, 1.0f)
+                                            : 0.0f;
 
     // Local axes: `forward` points where it faces, `side` is 90 degrees from it.
     const Vec2 forward = Vec2::fromAngle(creature.facing);
@@ -63,6 +69,7 @@ void drawCreature(const Creature& creature, const Config& config, float time, fl
 
     const Color color = colorForCreature(creature);
     const Color dark = ColorBrightness(color, -0.45f);
+    const Color rim = menace > 0.0f ? ColorLerp(dark, {255, 45, 45, 255}, 0.5f + 0.5f * menace) : dark;
 
     // Tail: a wave that runs backwards and swings wider towards the tip.
     // It hangs almost still while a hunter rests to digest a kill.
@@ -70,7 +77,7 @@ void drawCreature(const Creature& creature, const Config& config, float time, fl
         const int segments = pixels > 6.0f ? 8 : 4;
         const float length = radius * (1.3f + 0.9f * speed);
         const float phase = time * (5.0f + 16.0f * speed) + static_cast<float>(creature.id % 100);
-        const float swingWidth = radius * (creature.digestTimer > 0.0f ? 0.08f : 0.45f);
+        const float swingWidth = radius * (resting ? 0.08f : 0.45f);
         Vector2 previous = toWorld(-halfLength * 0.85f, 0.0f);
         for (int i = 1; i <= segments; ++i) {
             const float t = static_cast<float>(i) / static_cast<float>(segments);
@@ -83,6 +90,20 @@ void drawCreature(const Creature& creature, const Config& config, float time, fl
         }
     }
 
+    // Hunters only: a pair of swept-back fins, bigger the more specialised they are.
+    // They change the outline, so a hunter stands out even when it is tiny on screen.
+    if (menace > 0.0f) {
+        const float fin = radius * (0.7f + 0.7f * menace);
+        for (float direction : {-1.0f, 1.0f}) {
+            Vector2 front = toWorld(halfLength * 0.25f, direction * halfWidth * 0.7f);
+            Vector2 back = toWorld(-halfLength * 0.45f, direction * halfWidth * 0.7f);
+            Vector2 tip = toWorld(-halfLength * 0.65f, direction * (halfWidth * 0.7f + fin));
+            // Mirroring flips the winding order, and raylib only draws one of the two.
+            if (direction > 0.0f) DrawTriangle(front, back, tip, rim);
+            else DrawTriangle(front, tip, back, rim);
+        }
+    }
+
     // Body: an ellipse whose front half narrows into a snout for meat-eaters.
     constexpr int kMaxPoints = 40;
     const int points = pixels > 25.0f ? kMaxPoints : pixels > 6.0f ? 20 : 12;
@@ -92,24 +113,38 @@ void drawCreature(const Creature& creature, const Config& config, float time, fl
         for (int i = 0; i <= points; ++i) {
             // Backwards, because raylib wants triangles counter-clockwise on screen.
             const float angle = -2.0f * PI * static_cast<float>(i) / static_cast<float>(points);
-            const float narrowing = 1.0f - 0.6f * diet * std::max(0.0f, std::cos(angle));
+            const float narrowing = 1.0f - 0.7f * diet * std::max(0.0f, std::cos(angle));
             fan[i + 1] = toWorld(std::cos(angle) * halfLength * scale, std::sin(angle) * halfWidth * narrowing * scale);
         }
         DrawTriangleFan(fan, points + 2, fill);
     };
-    if (pixels > 3.0f) {
-        drawBody(1.0f, dark);  // a dark rim, so overlapping creatures stay separate
-        drawBody(0.86f, color);
+    if (pixels > 3.0f || menace > 0.0f) {
+        drawBody(1.0f, rim);  // dark for grazers, red for hunters
+        drawBody(menace > 0.0f ? 0.78f : 0.86f, color);
     } else {
         drawBody(1.0f, color);
     }
 
-    // Eyes.
+    // Hunters only: stripes across the back.
+    if (menace > 0.0f && pixels > 4.0f) {
+        for (float along : {-0.5f, -0.22f, 0.06f}) {
+            const float half = halfWidth * 0.62f * std::sqrt(1.0f - along * along);
+            DrawLineEx(toWorld(along * halfLength, -half), toWorld(along * halfLength, half), radius * 0.13f, dark);
+        }
+    }
+
+    // Eyes: shut while resting.
     if (pixels > 3.0f) {
         const float eyeRadius = radius * (0.15f + 0.27f * sense);
         const float along = halfLength * (0.35f + 0.10f * diet);
         const float across = halfWidth * (0.80f - 0.40f * diet);
         for (float direction : {-1.0f, 1.0f}) {
+            if (resting) {
+                DrawCircleV(toWorld(along, direction * across), eyeRadius, dark);
+                DrawLineEx(toWorld(along, direction * across - eyeRadius * 0.8f),
+                           toWorld(along, direction * across + eyeRadius * 0.8f), eyeRadius * 0.35f, {15, 15, 20, 255});
+                continue;
+            }
             DrawCircleV(toWorld(along, direction * across), eyeRadius, RAYWHITE);
             DrawCircleV(toWorld(along + eyeRadius * 0.35f, direction * across), eyeRadius * 0.55f, {15, 15, 20, 255});
         }
@@ -448,7 +483,7 @@ void Renderer::drawFocusHud(const Simulation& simulation, int index, int count, 
     const Config& config = world.config();
     const WorldCounters& counters = world.counters();
 
-    DrawRectangle(10, 10, 500, 225, kPanelColor);
+    DrawRectangle(10, 10, 500, 248, kPanelColor);
 
     int y = 18;
     auto line = [&](const char* text, Color color = kTextColor) {
@@ -468,6 +503,7 @@ void Renderer::drawFocusHud(const Simulation& simulation, int index, int count, 
     line("ESC back to grid   TAB next view   X close view", kDimTextColor);
     line("SPACE pause  [ ] speed  N step  V vision  R restart", kDimTextColor);
     line("click: inspect a creature   scroll: zoom", kDimTextColor);
+    line("red rim + fins: hunter   eyes shut: resting after a kill", kDimTextColor);
     line(TextFormat("%d FPS   colour = family (no effect on survival)", GetFPS()), kDimTextColor);
 
     if (world.creatures().empty()) {
@@ -513,7 +549,7 @@ void Renderer::drawInspector(const Simulation& simulation) const {
     const Creature& c = *selected;
     line(TextFormat("creature #%d  (parent #%d)", c.id, c.parentId));
     line(TextFormat("generation %d   children %d", c.generation, c.childrenCount));
-    line(TextFormat("age %.1f s%s", c.age, c.digestTimer > 0.0f ? "   (digesting)" : c.sprinting ? "   (chasing)" : ""));
+    line(TextFormat("age %.1f s%s", c.age, c.digestTimer > 0.0f ? "   (resting)" : c.sprinting ? "   (chasing)" : ""));
     line(TextFormat("energy %.0f / %.0f", c.energy, world.energyCapacity(c)));
     line(TextFormat("cost %.2f energy/s", world.energyCostPerSecond(c)));
     y += 6;
