@@ -88,13 +88,13 @@ struct Config {
 
     // Hunting with diets on. These were tuned over several seeds so that grazers and
     // hunters usually coexist. Without the sprint, grazers evolve to outrun hunters;
-    // without the long digestion, hunters eat everything and then starve.
+    // without the long recovery, hunters eat everything and then starve.
     float hunterSizeRatio = 0.7f;       // size ratio a pure meat-eater needs (blends from predationSizeRatio)
     float hunterEfficiency = 0.9f;      // used instead of predationEfficiency
     float hunterEnergyPerMass = 2.5f;   // used instead of bodyEnergyPerMass; also what a child's body costs
-    float sprintFactor = 2.6f;          // speed boost while chasing prey (movement cost grows with its square)
-    float digestSeconds = 20.0f;        // after a kill, a hunter rests this long
-    float restingSpeedFactor = 0.1f;    // how fast it drifts while resting, as a fraction of its speed
+    float sprintFactor = 3.2f;          // speed boost while chasing prey (movement cost grows with its square)
+    float recoverySeconds = 18.0f;      // after a kill, a hunter is slower and does not hunt for this long
+    float recoverySpeedFactor = 0.3f;   // its speed during that time, as a fraction of normal
     float noticeThreatFraction = 0.3f;  // hunters stalk: prey notice them only within this fraction of `sense`
     float biteReach = 1.0f;             // extra bite range, as a fraction of the prey's radius
 

@@ -48,7 +48,7 @@ void drawCreature(const Creature& creature, const Config& config, float time, fl
     const float sense = fractionOf(creature.genome.sense, config.senseGene);
     const float diet = config.dietEnabled ? fractionOf(creature.genome.diet, config.dietGene) : 0.0f;
     const float pixels = radius * zoom;
-    const bool resting = creature.digestTimer > 0.0f;
+    const bool recovering = creature.recoveryTimer > 0.0f;
 
     // How much of a hunter it is: 0 for anything that never attacks, 1 for a pure meat-eater.
     const float menace = config.dietEnabled ? std::clamp((diet - config.minDietToHunt) / (1.0f - config.minDietToHunt), 0.0f, 1.0f)
@@ -72,12 +72,12 @@ void drawCreature(const Creature& creature, const Config& config, float time, fl
     const Color rim = menace > 0.0f ? ColorLerp(dark, {255, 45, 45, 255}, 0.5f + 0.5f * menace) : dark;
 
     // Tail: a wave that runs backwards and swings wider towards the tip.
-    // It hangs almost still while a hunter rests to digest a kill.
+    // It swings less while a hunter is slowed down after a kill.
     if (pixels > 1.8f) {
         const int segments = pixels > 6.0f ? 8 : 4;
         const float length = radius * (1.3f + 0.9f * speed);
         const float phase = time * (5.0f + 16.0f * speed) + static_cast<float>(creature.id % 100);
-        const float swingWidth = radius * (resting ? 0.08f : 0.45f);
+        const float swingWidth = radius * (recovering ? 0.22f : 0.45f);
         Vector2 previous = toWorld(-halfLength * 0.85f, 0.0f);
         for (int i = 1; i <= segments; ++i) {
             const float t = static_cast<float>(i) / static_cast<float>(segments);
@@ -133,18 +133,12 @@ void drawCreature(const Creature& creature, const Config& config, float time, fl
         }
     }
 
-    // Eyes: shut while resting.
+    // Eyes.
     if (pixels > 3.0f) {
         const float eyeRadius = radius * (0.15f + 0.27f * sense);
         const float along = halfLength * (0.35f + 0.10f * diet);
         const float across = halfWidth * (0.80f - 0.40f * diet);
         for (float direction : {-1.0f, 1.0f}) {
-            if (resting) {
-                DrawCircleV(toWorld(along, direction * across), eyeRadius, dark);
-                DrawLineEx(toWorld(along, direction * across - eyeRadius * 0.8f),
-                           toWorld(along, direction * across + eyeRadius * 0.8f), eyeRadius * 0.35f, {15, 15, 20, 255});
-                continue;
-            }
             DrawCircleV(toWorld(along, direction * across), eyeRadius, RAYWHITE);
             DrawCircleV(toWorld(along + eyeRadius * 0.35f, direction * across), eyeRadius * 0.55f, {15, 15, 20, 255});
         }
@@ -503,7 +497,7 @@ void Renderer::drawFocusHud(const Simulation& simulation, int index, int count, 
     line("ESC back to grid   TAB next view   X close view", kDimTextColor);
     line("SPACE pause  [ ] speed  N step  V vision  R restart", kDimTextColor);
     line("click: inspect a creature   scroll: zoom", kDimTextColor);
-    line("red rim + fins: hunter   eyes shut: resting after a kill", kDimTextColor);
+    line("red rim + fins: hunter (slower for a while after a kill)", kDimTextColor);
     line(TextFormat("%d FPS   colour = family (no effect on survival)", GetFPS()), kDimTextColor);
 
     if (world.creatures().empty()) {
@@ -549,7 +543,7 @@ void Renderer::drawInspector(const Simulation& simulation) const {
     const Creature& c = *selected;
     line(TextFormat("creature #%d  (parent #%d)", c.id, c.parentId));
     line(TextFormat("generation %d   children %d", c.generation, c.childrenCount));
-    line(TextFormat("age %.1f s%s", c.age, c.digestTimer > 0.0f ? "   (resting)" : c.sprinting ? "   (chasing)" : ""));
+    line(TextFormat("age %.1f s%s", c.age, c.recoveryTimer > 0.0f ? "   (recovering)" : c.sprinting ? "   (chasing)" : ""));
     line(TextFormat("energy %.0f / %.0f", c.energy, world.energyCapacity(c)));
     line(TextFormat("cost %.2f energy/s", world.energyCostPerSecond(c)));
     y += 6;

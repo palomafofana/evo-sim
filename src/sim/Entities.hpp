@@ -23,7 +23,7 @@ struct Creature {
     float facing = 0.0f;   // smoothed heading, only for drawing (the rules never read it)
     float energy = 0.0f;
     float age = 0.0f;      // seconds
-    float digestTimer = 0.0f;  // seconds of rest left after a kill (only with diets on)
+    float recoveryTimer = 0.0f;  // seconds of slow recovery left after a kill (only with diets on)
     bool sprinting = false;    // chasing prey right now (only with diets on)
     int childrenCount = 0;
 

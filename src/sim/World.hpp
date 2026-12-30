@@ -48,7 +48,7 @@ public:
     bool canGraze(const Creature& creature) const;         // does it bother with plants?
     float plantDigestion(const Creature& creature) const;  // fraction of a plant's energy it gets
     float meatDigestion(const Creature& creature) const;   // same for meat
-    float currentSpeed(const Creature& creature) const;    // includes sprinting and resting
+    float currentSpeed(const Creature& creature) const;    // includes sprinting and recovery
     float currentFoodSpawnRate() const;  // includes the seasonal swing, if enabled
 
 private:

@@ -78,16 +78,15 @@ void World::step() {
 void World::updateCreature(size_t index) {
     Creature& creature = creatures_[index];
     creature.sprinting = false;
-    creature.digestTimer = std::max(0.0f, creature.digestTimer - config_.dt);
-    const bool resting = creature.digestTimer > 0.0f;
+    creature.recoveryTimer = std::max(0.0f, creature.recoveryTimer - config_.dt);
 
-    if (!resting) chooseHeading(index);
+    chooseHeading(index);
     moveCreature(creature);
 
     creature.energy -= energyCostPerSecond(creature) * config_.dt;
     creature.age += config_.dt;
 
-    if (!resting) eat(index);
+    eat(index);
 
     if (creature.energy <= 0.0f) {
         creature.alive = false;
@@ -127,7 +126,7 @@ void World::chooseHeading(size_t index) {
             if (canEat(other, self) && d2 < threatDistanceSquared) {
                 threatDistanceSquared = d2;
                 nearestThreat = &other;
-            } else if (canEat(self, other) && d2 < preyDistanceSquared) {
+            } else if (self.recoveryTimer <= 0.0f && canEat(self, other) && d2 < preyDistanceSquared) {
                 preyDistanceSquared = d2;
                 nearestPrey = &other;
             }
@@ -220,7 +219,7 @@ void World::eat(size_t index) {
         creatureGrid_.forEachNear(self.position, searchRadius, [&](int otherIndex) {
             if (static_cast<size_t>(otherIndex) == index) return;
             Creature& prey = creatures_[otherIndex];
-            if (self.digestTimer > 0.0f) return;  // one kill at a time
+            if (self.recoveryTimer > 0.0f) return;  // one kill at a time
             if (!prey.alive || !canEat(self, prey)) return;
             const float reach = bodyRadius + bitePerPreyRadius * prey.genome.size;
             if (distanceSquared(self.position, prey.position) <= reach * reach) {
@@ -228,7 +227,7 @@ void World::eat(size_t index) {
                 counters_.predations++;
                 float preyValue = prey.energy + energyPerMass * prey.mass();
                 self.energy += meatEfficiency * preyValue;
-                if (config_.dietEnabled) self.digestTimer = config_.digestSeconds;
+                if (config_.dietEnabled) self.recoveryTimer = config_.recoverySeconds;
             }
         });
     }
@@ -311,7 +310,7 @@ float World::energyCapacity(const Creature& creature) const {
 }
 
 float World::currentSpeed(const Creature& creature) const {
-    if (creature.digestTimer > 0.0f) return creature.genome.speed * config_.restingSpeedFactor;
+    if (creature.recoveryTimer > 0.0f) return creature.genome.speed * config_.recoverySpeedFactor;
     return creature.genome.speed * (creature.sprinting ? config_.sprintFactor : 1.0f);
 }
 
